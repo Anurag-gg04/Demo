@@ -1,0 +1,17 @@
+import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const root=path.resolve(import.meta.dirname,'..'),base=process.env.BANK_URL||'http://127.0.0.1:8082';
+const env=Object.fromEntries(fs.readFileSync(path.join(root,'.env'),'utf8').split(/\r?\n/).filter(x=>x.includes('=')).map(x=>[x.slice(0,x.indexOf('=')),x.slice(x.indexOf('=')+1)]));
+const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});const context=await browser.newContext();const client=context.request;
+async function api(route,method='GET',data){let headers={};if(method!=='GET'){const c=await (await client.get(base+'/api/auth/csrf')).json();headers[c.headerName]=c.token;}const r=await client.fetch(base+'/api/'+route,{method,data,headers:{...headers,...(route.includes('temporary-credits')&&method==='POST'?{'Idempotency-Key':crypto.randomUUID()}: {})}});assert.ok(r.ok(),route+': '+r.status()+' '+await r.text());return r.status()===204?null:r.json();}
+let stopped=false;
+try{
+ await api('auth/login','POST',{email:env.ADMIN_EMAIL,password:env.ADMIN_PASSWORD});const settings=await api('admin/settings');assert.equal(settings.presentation,true);
+ const user=await api('admin/users','POST',{name:'Demo Restart '+Date.now(),email:'restart@virtualbank.test',mobile:'DEMO-555555',institution:'Restart Sandbox',openingBalance:'5000.00'});
+ const credit=await api('admin/accounts/'+user.account_id+'/temporary-credits','POST',{amount:'1234.56',description:'Restart recovery acceptance',internalReference:'RESTART-'+Date.now(),notes:'Server will be stopped across the expiry deadline'});
+ assert.equal(Number(credit.current_balance),6234.56);console.log('Created credit; stopping app across its deadline.');execFileSync('docker',['compose','stop','app'],{cwd:root,stdio:'pipe'});stopped=true;
+ await new Promise(r=>setTimeout(r,65000));console.log('Expiry deadline passed with app stopped; restarting.');execFileSync('docker',['compose','start','app'],{cwd:root,stdio:'pipe'});stopped=false;
+ let recovered;for(let i=0;i<50;i++){await new Promise(r=>setTimeout(r,1000));const r=await client.get(base+'/api/admin/temporary-credits/'+credit.id);if(r.ok()){recovered=await r.json();if(recovered.status==='EXPIRED')break;}}
+ assert.equal(recovered.status,'EXPIRED');assert.equal(Number(recovered.current_balance),5000);assert.equal(recovered.notifications.length,4);const entries=await api('admin/ledger?accountId='+user.account_id);assert.equal(entries.total,3);assert.equal(entries.items.filter(x=>x.entry_type==='CREDIT_EXPIRY').length,1);const health=await api('admin/system-health');assert.equal(health.reconciliationErrors,0);assert.equal(health.worker,'RUNNING');
+ const result={passed:true,checks:['Session persists in Redis across app restart','Due credit recovered after server downtime','Balance restored exactly','One expiry entry, original history preserved','Four notification records','All balances reconcile']};fs.writeFileSync(path.join(root,'artifacts/restart-results.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));await api('auth/logout','POST');
+}finally{if(stopped)execFileSync('docker',['compose','start','app'],{cwd:root,stdio:'pipe'});await browser.close();}

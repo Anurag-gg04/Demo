@@ -1,0 +1,77 @@
+name: virtualbank-demo
+services:
+  mysql:
+    image: mysql:8.4
+    command: ["--log-bin-trust-function-creators=1"]
+    environment:
+      MYSQL_DATABASE: virtualbank
+      MYSQL_USER: virtualbank
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
+    volumes: [mysql-data:/var/lib/mysql]
+    networks: [internal]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -uvirtualbank virtualbank -e "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  redis:
+    image: redis:7.4-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: [sh, -c, 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes']
+    volumes: [redis-data:/data]
+    networks: [internal]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  app:
+    build: .
+    environment:
+      DATABASE_URL: jdbc:mysql://mysql:3306/virtualbank?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Set ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set a unique ADMIN_PASSWORD of at least 16 characters}
+      ADMIN_RECOVERY_ON_START: ${ADMIN_RECOVERY_ON_START:-false}
+      ADMIN_MFA_SECRET: ${ADMIN_MFA_SECRET:-}
+      SANDBOX_MODE_ENABLED: ${SANDBOX_MODE_ENABLED:-false}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+      PRESENTATION_MODE: ${PRESENTATION_MODE:-false}
+      PAYMENT_MODE: DISABLED
+      NOTIFICATION_MODE: SIMULATED
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [internal]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "echo > /dev/tcp/127.0.0.1/8080"']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["127.0.0.1:8082:80"]
+    volumes: [./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro]
+    depends_on:
+      app: {condition: service_healthy}
+    networks: [internal, edge]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1/actuator/health']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+networks:
+  internal: {internal: true}
+  edge: {}
+volumes:
+  mysql-data:
+  redis-data:

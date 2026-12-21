@@ -1,0 +1,69 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.pfx
+secrets/
+
+# Java and Maven
+target/
+*.class
+*.jar
+*.war
+*.ear
+!.mvn/wrapper/maven-wrapper.jar
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# VS Code
+.vscode/
+
+# Eclipse
+.settings/
+.project
+.classpath
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Testing and generated reports
+artifacts/
+test-results/
+playwright-report/
+coverage/
+*.log
+logs/
+
+# Database dumps and backups
+*.dump
+*.bak
+backups/
+mysql-data/
+redis-data/
+
+# Docker local configuration
+docker-compose.override.yml
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary and archive files
+*.tmp
+*.swp
+*.zip
+*.rar
+*.7z
+verification/
